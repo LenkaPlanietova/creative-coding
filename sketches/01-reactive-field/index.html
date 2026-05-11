@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sketch 01 — Reactive Field · YourName</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400&family=Syne:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        background: #04060f;
+        overflow: hidden;
+        cursor: none;
+        font-family: "DM Mono", monospace;
+      }
+      canvas {
+        display: block;
+        position: fixed;
+        inset: 0;
+      }
+      #cursor {
+        position: fixed;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #7eebc4;
+        pointer-events: none;
+        z-index: 100;
+        transform: translate(-50%, -50%);
+        transition:
+          width 0.15s,
+          height 0.15s,
+          opacity 0.15s;
+        mix-blend-mode: screen;
+      }
+      #cursor-ring {
+        position: fixed;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        border: 1px solid rgba(126, 235, 196, 0.4);
+        pointer-events: none;
+        z-index: 100;
+        transform: translate(-50%, -50%);
+        transition:
+          transform 0.08s ease,
+          width 0.2s,
+          height 0.2s;
+        mix-blend-mode: screen;
+      }
+      #ui {
+        position: fixed;
+        z-index: 50;
+        inset: 0;
+        pointer-events: none;
+      }
+      #title-block {
+        position: absolute;
+        bottom: 2.5rem;
+        left: 2.5rem;
+      }
+      .sketch-label {
+        font-size: 0.65rem;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: rgba(126, 235, 196, 0.6);
+        margin-bottom: 0.35rem;
+      }
+      .sketch-title {
+        font-family: "Syne", sans-serif;
+        font-size: 1.4rem;
+        font-weight: 800;
+        color: rgba(232, 234, 242, 0.9);
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+        margin-bottom: 0.5rem;
+      }
+      .sketch-desc {
+        font-size: 0.72rem;
+        color: rgba(107, 112, 128, 0.8);
+        max-width: 280px;
+        line-height: 1.6;
+      }
+      #meta {
+        position: absolute;
+        top: 2rem;
+        right: 2rem;
+        text-align: right;
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+      }
+      .meta-item {
+        font-size: 0.65rem;
+        letter-spacing: 0.1em;
+        color: rgba(107, 112, 128, 0.6);
+        text-transform: uppercase;
+      }
+      #fps-counter {
+        position: absolute;
+        top: 2rem;
+        left: 2rem;
+        font-size: 0.65rem;
+        color: rgba(107, 112, 128, 0.4);
+        letter-spacing: 0.08em;
+      }
+      #hint {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        text-align: center;
+        pointer-events: none;
+        transition: opacity 1s;
+      }
+      #hint p {
+        font-size: 0.75rem;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: rgba(126, 235, 196, 0.35);
+        animation: pulse 2.5s infinite;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 0.4;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="cursor"></div>
+    <div id="cursor-ring"></div>
+    <div id="ui">
+      <div id="fps-counter">— fps</div>
+      <div id="hint"><p>Move your cursor</p></div>
+      <div id="title-block">
+        <p class="sketch-label">Sketch 01 / 2025</p>
+        <h1 class="sketch-title">Reactive<br />Field</h1>
+        <p class="sketch-desc">
+          Generative particle system responding to cursor movement. Each
+          particle follows vector fields disturbed by presence.
+        </p>
+      </div>
+      <div id="meta">
+        <span class="meta-item">p5-free · vanilla JS</span>
+        <span class="meta-item">canvas 2d api</span>
+        <span class="meta-item">LenkaPlanietova</span>
+      </div>
+    </div>
+    <script>
+      const canvas = document.getElementById("c");
+      const ctx = canvas.getContext("2d");
+      const cursor = document.getElementById("cursor");
+      const cursorRing = document.getElementById("cursor-ring");
+      const hint = document.getElementById("hint");
+      const fpsEl = document.getElementById("fps-counter");
+      let W,
+        H,
+        cx = -999,
+        cy = -999;
+      let mouseHasMoved = false;
+      let lastTime = 0,
+        fpsSmooth = 60;
+      function resize() {
+        W = canvas.width = window.innerWidth;
+        H = canvas.height = window.innerHeight;
+        initGrid();
+      }
+      window.addEventListener("mousemove", (e) => {
+        cx = e.clientX;
+        cy = e.clientY;
+        cursor.style.left = cx + "px";
+        cursor.style.top = cy + "px";
+        cursorRing.style.left = cx + "px";
+        cursorRing.style.top = cy + "px";
+        if (!mouseHasMoved) {
+          mouseHasMoved = true;
+          hint.style.opacity = "0";
+          setTimeout(() => (hint.style.display = "none"), 1000);
+        }
+      });
+      const PARTICLE_COUNT = 420;
+      const particles = [];
+      class Particle {
+        constructor() {
+          this.reset(true);
+        }
+        reset(init = false) {
+          this.x = Math.random() * (W || window.innerWidth);
+          this.y = Math.random() * (H || window.innerHeight);
+          this.vx = 0;
+          this.vy = 0;
+          this.life = init ? Math.random() : 0;
+          this.maxLife = 0.6 + Math.random() * 0.4;
+          this.baseSpeed = 0.3 + Math.random() * 0.6;
+          this.size = 0.8 + Math.random() * 2.2;
+          this.hue = 150 + Math.random() * 90;
+          this.noiseOffset = Math.random() * 1000;
+          this.trailX = [];
+          this.trailY = [];
+          this.trailLen = Math.floor(4 + Math.random() * 10);
+        }
+        update(t) {
+          this.life += 0.004 + Math.random() * 0.003;
+          if (this.life > this.maxLife) {
+            this.reset();
+            return;
+          }
+          const nx = this.x / 200 + this.noiseOffset;
+          const ny = this.y / 200;
+          const angle = noise2d(nx, ny + t * 0.0002) * Math.PI * 2.5;
+          let fx = Math.cos(angle) * this.baseSpeed;
+          let fy = Math.sin(angle) * this.baseSpeed;
+          if (mouseHasMoved) {
+            const dx = this.x - cx,
+              dy = this.y - cy;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const radius = 160;
+            if (dist < radius && dist > 1) {
+              const force = 1 - dist / radius;
+              const strength = force * force * 6;
+              const dir = dist < radius * 0.45 ? 1 : -0.35;
+              fx += (dx / dist) * strength * dir;
+              fy += (dy / dist) * strength * dir;
+            }
+          }
+          this.vx = this.vx * 0.88 + fx * 0.12;
+          this.vy = this.vy * 0.88 + fy * 0.12;
+          this.trailX.unshift(this.x);
+          this.trailY.unshift(this.y);
+          if (this.trailX.length > this.trailLen) {
+            this.trailX.pop();
+            this.trailY.pop();
+          }
+          this.x += this.vx;
+          this.y += this.vy;
+          if (this.x < -10) this.x = W + 10;
+          if (this.x > W + 10) this.x = -10;
+          if (this.y < -10) this.y = H + 10;
+          if (this.y > H + 10) this.y = -10;
+        }
+        draw() {
+          const alpha = Math.sin((this.life / this.maxLife) * Math.PI);
+          if (alpha < 0.01) return;
+          if (this.trailX.length > 1) {
+            ctx.beginPath();
+            ctx.moveTo(this.trailX[0], this.trailY[0]);
+            for (let i = 1; i < this.trailX.length; i++)
+              ctx.lineTo(this.trailX[i], this.trailY[i]);
+            ctx.strokeStyle = `hsla(${this.hue}, 80%, 65%, ${alpha * 0.18})`;
+            ctx.lineWidth = this.size * 0.5;
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.arc(this.x, this.y, this.size * alpha, 0, Math.PI * 2);
+          ctx.fillStyle = `hsla(${this.hue}, 85%, 72%, ${alpha * 0.9})`;
+          ctx.fill();
+        }
+      }
+      function drawCursorGlow() {
+        if (!mouseHasMoved) return;
+        const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, 160);
+        gradient.addColorStop(0, "rgba(126,235,196,0.06)");
+        gradient.addColorStop(0.4, "rgba(91,140,250,0.03)");
+        gradient.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.beginPath();
+        ctx.arc(cx, cy, 160, 0, Math.PI * 2);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 28, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(126,235,196,0.12)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      function drawGrid() {
+        ctx.strokeStyle = "rgba(255,255,255,0.018)";
+        ctx.lineWidth = 0.5;
+        const spacing = 60;
+        for (let x = 0; x < W; x += spacing) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+          ctx.stroke();
+        }
+        for (let y = 0; y < H; y += spacing) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+          ctx.stroke();
+        }
+      }
+      const permTable = new Uint8Array(512);
+      (function () {
+        const p = new Uint8Array(256);
+        for (let i = 0; i < 256; i++) p[i] = i;
+        for (let i = 255; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [p[i], p[j]] = [p[j], p[i]];
+        }
+        for (let i = 0; i < 512; i++) permTable[i] = p[i & 255];
+      })();
+      function fade(t) {
+        return t * t * t * (t * (t * 6 - 15) + 10);
+      }
+      function lerp(a, b, t) {
+        return a + t * (b - a);
+      }
+      function grad(h, x, y) {
+        const v = h & 3;
+        const u = v < 2 ? x : y,
+          w = v < 2 ? y : x;
+        return (h & 1 ? -u : u) + (h & 2 ? -w : w);
+      }
+      function noise2d(x, y) {
+        const X = Math.floor(x) & 255,
+          Y = Math.floor(y) & 255;
+        x -= Math.floor(x);
+        y -= Math.floor(y);
+        const u = fade(x),
+          v = fade(y);
+        const a = permTable[X] + Y,
+          b = permTable[X + 1] + Y;
+        return (
+          lerp(
+            lerp(grad(permTable[a], x, y), grad(permTable[b], x - 1, y), u),
+            lerp(
+              grad(permTable[a + 1], x, y - 1),
+              grad(permTable[b + 1], x - 1, y - 1),
+              u,
+            ),
+            v,
+          ) *
+            0.5 +
+          0.5
+        );
+      }
+      function initGrid() {
+        particles.length = 0;
+        for (let i = 0; i < PARTICLE_COUNT; i++) particles.push(new Particle());
+      }
+      function loop(t) {
+        requestAnimationFrame(loop);
+        const dt = t - lastTime;
+        lastTime = t;
+        fpsSmooth = fpsSmooth * 0.95 + (1000 / dt) * 0.05;
+        if (Math.floor(t / 500) !== Math.floor((t - dt) / 500))
+          fpsEl.textContent = Math.round(fpsSmooth) + " fps";
+        ctx.fillStyle = "rgba(4,6,15,0.22)";
+        ctx.fillRect(0, 0, W, H);
+        drawGrid();
+        drawCursorGlow();
+        for (const p of particles) {
+          p.update(t);
+          p.draw();
+        }
+        const vg = ctx.createRadialGradient(
+          W / 2,
+          H / 2,
+          H * 0.3,
+          W / 2,
+          H / 2,
+          H * 0.85,
+        );
+        vg.addColorStop(0, "rgba(0,0,0,0)");
+        vg.addColorStop(1, "rgba(4,6,15,0.65)");
+        ctx.fillStyle = vg;
+        ctx.fillRect(0, 0, W, H);
+      }
+      resize();
+      window.addEventListener("resize", resize);
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
